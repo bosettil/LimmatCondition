@@ -16,28 +16,58 @@ import requests
 import json
 from ForecastModel import get_weekly_forecast
 import datetime as dt
+import time
+
+
+CANTON_URL = "https://hydroproweb.zh.ch/Listen/AktuelleWerte/AktWassertemp.html"
+LAKE_URL = "https://tecdottir.metaodi.ch/measurements/tiefenbrunnen?limit=1&sort=timestamp_cet%20desc"
+TIMEOUT = 20  # seconds; without it a stalled server blocks the workflow for hours
+
+
+def get_limmat_temperature():
+    """Water temperature of the Limmat at KW Letten (Canton of Zurich)."""
+    response = requests.get(CANTON_URL, timeout=TIMEOUT)
+    response.raise_for_status()
+    table = bs(response.content, features='html.parser').find('table')
+    if table is None:
+        raise ValueError("no table on the canton page")
+    for row in table.find_all('tr'):
+        cells = row.find_all('td')
+        # first cell: Gewässer/See, fourth cell: Aktueller Wert
+        if len(cells) >= 4 and "Limmat-Zch. KW Letten" in cells[0].text:
+            return float(cells[3].text.replace('\xa0', ''))
+    raise ValueError("KW Letten not found on the canton page")
+
+
+def get_lake_temperature():
+    """Water temperature of Lake Zurich at Tiefenbrunnen, just upstream of the Limmat."""
+    response = requests.get(LAKE_URL, timeout=TIMEOUT)
+    response.raise_for_status()
+    latest = response.json()['result'][0]
+    age = pd.Timestamp.now(tz='UTC') - pd.to_datetime(latest['timestamp'], utc=True)
+    if age > pd.Timedelta(days=1):
+        raise ValueError(f"latest lake measurement is too old ({latest['timestamp']})")
+    return float(latest['values']['water_temperature']['value'])
+
+
+def get_water_temperature(attempts=3, wait=5):
+    """Return (temperature, source). Use the lake only if the canton site does not deliver."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return get_limmat_temperature(), "Limmat, KW Letten"
+        except (requests.RequestException, ValueError) as error:
+            print(f"Limmat temperature, attempt {attempt}/{attempts} failed: {error}")
+            if attempt < attempts:
+                time.sleep(wait)
+    print("Falling back to the lake temperature at Tiefenbrunnen")
+    return get_lake_temperature(), "Lake Zurich, Tiefenbrunnen"
 
 
 def check_limmat_condition(fig_path=None):
     pd.set_option('display.max_colwidth', 500)
 
     # get water Temperature
-    html_content = requests.get("https://hydroproweb.zh.ch/Listen/AktuelleWerte/AktWassertemp.html")
-    soup = bs(html_content.content, features='html.parser')
-    # Find the table with the data
-    table = soup.find('table')
-    # Initialize variables to store the result
-    wasserTemp = ""
-    # Loop through the rows of the table
-    for row in table.find_all('tr'):
-        # Find all the cells in the row
-        cells = row.find_all('td')
-        if len(cells) >= 2:
-            # Check if the first cell (Gewässer/See) contains "Limmat-Zch. KW Letten"
-            if "Limmat-Zch. KW Letten" in cells[0].text:
-                # Get the value from the fourth cell (Aktueller Wert)
-                aktueller_wert = cells[3].text
-                wasserTemp = float(aktueller_wert.replace('\xa0', ''))
+    wasserTemp, water_source = get_water_temperature()
 
     # several forecast metrics are returned for today and the next six days, always at 12:00.
     forecast = get_weekly_forecast().reset_index(drop=True)
@@ -46,7 +76,7 @@ def check_limmat_condition(fig_path=None):
     air_temp_deviation = [[max(0, luftTemp - min(luftTemp_forecast))], [max(max(luftTemp_forecast) - luftTemp, 0)]]
     air_temp_uncertainty = np.std(forecast.loc[1:, 'apparent_temperature'])
 
-    print(f"Water temperature is: {wasserTemp:.1f}°C")
+    print(f"Water temperature is: {wasserTemp:.1f}°C ({water_source})")
     print(f"Air temperature is: {luftTemp:.1f}°C")
 
     limmatCon = 2.5 * wasserTemp + luftTemp
@@ -61,7 +91,7 @@ def check_limmat_condition(fig_path=None):
     plt.fill_between(wT, lTb, min(lTb), alpha=0.2, color='coral')
     plt.fill_between(wT, lTu, max(lTu), alpha=0.2, color='limegreen')
     # rest
-    plt.xlabel('water temperature [°C]')
+    plt.xlabel(f'water temperature [°C] ({water_source})')
     plt.ylabel('air temperature [°C]')
     plt.xlim(min(wT), max(wT))
     plt.ylim(0, max(lTu))
