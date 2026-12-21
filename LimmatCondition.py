@@ -17,6 +17,7 @@ import json
 from ForecastModel import get_weekly_forecast
 import datetime as dt
 import time
+from zoneinfo import ZoneInfo
 
 
 CANTON_URL = "https://hydroproweb.zh.ch/Listen/AktuelleWerte/AktWassertemp.html"
@@ -85,7 +86,7 @@ def check_limmat_condition(fig_path=None):
     wT = np.arange(0, 30, 1)
     lTu = 50 - 2.5 * wT
     lTb = ((20 - wT) * 50 ** (1 / 2.4) / 20) ** 2.4
-    plt.figure(figsize=(7.5, 5))
+    plt.figure(figsize=(7.5, 5), layout='constrained')
     plt.plot(wT, lTu, linewidth=2, color='black')
     plt.plot(wT, lTb, linewidth=2, color='black')
     plt.fill_between(wT, lTb, min(lTb), alpha=0.2, color='coral')
@@ -115,12 +116,11 @@ def check_limmat_condition(fig_path=None):
     plt.errorbar(wasserTemp, luftTemp, yerr=air_temp_deviation, color=cmap(0.4), alpha=0.8, capsize=5,
                  fmt='', markersize=8, ecolor=cmap(0.6), label="Forecast for next week")
     plt.text(10, 45, message)
-    # add timestamp with UTC offset
-    utc_offset = dt.timedelta(seconds=7200)
-    time_now = dt.datetime.now()
-    time_str = time_now + (utc_offset - time_now.astimezone().utcoffset())
-    plt.title(f"Last updated: {time_str.strftime("%d.%m.%y, %H:%M")}")
-    plt.legend(loc='lower left')
+    # add timestamp in Zurich time (handles summer and winter time)
+    time_now = dt.datetime.now(ZoneInfo("Europe/Zurich"))
+    plt.title(f"Last updated: {time_now.strftime("%d.%m.%y, %H:%M")}")
+    # legend below the plot, so that it never covers today's marker
+    plt.gcf().legend(loc='outside lower center', ncols=2)
     if fig_path:
         plt.savefig(fig_path)
     else:
