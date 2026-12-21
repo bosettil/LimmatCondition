@@ -1,6 +1,7 @@
 name: Create Limmat Graph
 
 on:
+  workflow_dispatch:  # allows starting the workflow by hand
   schedule:
     - cron: '0 9 * * 1-5'  # This will run the workflow weekdays at midday Zurich time (UTC+2)
 
@@ -33,6 +34,7 @@ jobs:
     needs: prep
     name: linux-64
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       # checkout the dev branch
       - uses: actions/checkout@v3
